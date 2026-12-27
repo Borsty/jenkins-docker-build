@@ -168,6 +168,40 @@ class DockerBuildStepTest {
         assertTrue(page.contains("3, 3 of them new in the registry"), page);
     }
 
+    /** The real Docker is in the end-to-end tests; this one takes an image that was pushed before. */
+    @Test
+    void takesTheDockerOfTheNodeIfNeeded() throws Exception {
+        run(Result.SUCCESS, from() + "COPY target/app.jar /a.jar", "dockerBuild image: 'shop', tags: ['old']");
+        String digest = LayerFile.digestOf(registry.manifests.get("shop:old"));
+        registry.manifests.put("shop:" + digest, registry.manifests.get("shop:old"));
+        String docker = """
+                #!/bin/sh
+                echo "$*" >> "$WORKSPACE/calls"
+                case "$1" in
+                  login) echo "password $(cat)" >> "$WORKSPACE/calls";;
+                  build) echo "a=$a, $(cat "$DOCKER_CONFIG/config.json")" >> "$WORKSPACE/calls";;
+                  push) echo "0123456789ab: Pushed"; echo "x: digest: %s size: 9";;
+                esac
+                """.formatted(digest);
+        WorkflowRun b = run(
+                Result.SUCCESS,
+                from() + "RUN x",
+                "writeFile file: 'bin/docker', text: '''" + docker.replace("$", "\\$") + "'''\n"
+                        + "sh 'chmod +x bin/docker'\nwithEnv([\"PATH+BIN=${pwd()}/bin\"]) {\n"
+                        + "def i = dockerBuild image: 'shop', tags: ['1', 'latest'], buildArgs: [a: 'value']\n"
+                        + "echo \"ref=${i.ref} names=${i.names}\" }\necho readFile('calls')");
+        String shop = registry.host() + "/shop";
+        j.assertLogContains("Building with the Docker of the node, because line 2 has RUN", b);
+        j.assertLogContains("ref=" + shop + "@" + digest + " names=[1:" + shop + ":1, latest:" + shop + ":latest]", b);
+        j.assertLogContains("login --username AWS --password-stdin " + registry.host(), b);
+        j.assertLogContains("password registry-token", b);
+        j.assertLogContains("--tag " + shop + ":1 --tag " + shop + ":latest --build-arg a ", b);
+        j.assertLogContains("a=value, {\"cliPluginsExtraDirs\"", b);
+        BuiltImage image = b.getAction(DockerBuildAction.class).getImages().get(0);
+        assertEquals(registry.host() + "/team/master:3", image.getBase());
+        assertEquals(3, image.getLayers());
+    }
+
     @Test
     void uploadsOnlyWhatIsNew() throws Exception {
         run(Result.SUCCESS, from() + "COPY target/app.jar /a.jar", "dockerBuild 'shop'");
@@ -217,8 +251,12 @@ class DockerBuildStepTest {
 
     @Test
     void problemsAreShortMessages() throws Exception {
-        WorkflowRun b = run(Result.FAILURE, from() + "RUN apt-get update", "dockerBuild 'shop'");
-        j.assertLogContains("ERROR: Dockerfile line 2: RUN needs Docker.", b);
+        WorkflowRun b = run(
+                Result.FAILURE,
+                from() + "RUN apt-get update",
+                "writeFile file: 'bin/docker', text: '#!/bin/sh\\nexit 1'\nsh 'chmod +x bin/docker'\n"
+                        + "withEnv([\"PATH+BIN=${pwd()}/bin\"]) { dockerBuild 'shop' }");
+        j.assertLogContains("ERROR: Dockerfile line 2: RUN needs Docker, which this node does not have.", b);
         b = run(Result.FAILURE, "FROM " + registry.host() + "/missing:1", "dockerBuild 'shop'");
         j.assertLogContains("ERROR: " + registry.host() + "/missing: ", b);
         j.assertLogNotContains("\tat ", b);

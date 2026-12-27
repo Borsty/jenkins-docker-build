@@ -21,6 +21,10 @@ record Dockerfile(String from, Map<String, String> globalArguments, List<Instruc
     private static final Set<String> SUPPORTED = Set.of(
             "ARG", "CMD", "COPY", "ENTRYPOINT", "ENV", "EXPOSE", "LABEL", "STOPSIGNAL", "USER", "VOLUME", "WORKDIR");
 
+    static boolean isSupported(String keyword) {
+        return SUPPORTED.contains(keyword);
+    }
+
     static Dockerfile parse(String text, Map<String, String> buildArguments) throws AbortException {
         String from = null;
         Map<String, String> arguments = new HashMap<>();
@@ -32,7 +36,8 @@ record Dockerfile(String from, Map<String, String> globalArguments, List<Instruc
                 }
                 from = parseFrom(instruction, arguments);
             } else if (!SUPPORTED.contains(instruction.keyword())) {
-                throw instruction.error(instruction.keyword() + " needs Docker. Without it, only these work: "
+                throw instruction.error(instruction.keyword()
+                        + " needs Docker, which this node does not have. Without it, only these work: "
                         + String.join(", ", SUPPORTED.stream().sorted().toList()));
             } else if (from != null) {
                 instructions.add(instruction);
@@ -76,7 +81,7 @@ record Dockerfile(String from, Map<String, String> globalArguments, List<Instruc
     }
 
     /** Joins lines that end with a backslash and drops comments. */
-    private static List<Instruction> split(String text) {
+    static List<Instruction> split(String text) {
         List<Instruction> instructions = new ArrayList<>();
         StringBuilder current = new StringBuilder();
         int start = 0;

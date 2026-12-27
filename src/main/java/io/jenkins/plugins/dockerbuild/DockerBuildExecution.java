@@ -3,6 +3,7 @@ package io.jenkins.plugins.dockerbuild;
 import hudson.AbortException;
 import hudson.FilePath;
 import hudson.init.Terminator;
+import hudson.model.Computer;
 import hudson.model.Node;
 import hudson.model.Run;
 import hudson.model.TaskListener;
@@ -11,7 +12,9 @@ import hudson.util.DaemonThreadFactory;
 import hudson.util.NamingThreadFactory;
 import java.time.Instant;
 import java.time.temporal.ChronoUnit;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
@@ -104,14 +107,17 @@ public class DockerBuildExecution extends StepExecution {
         if (temp == null) {
             throw new AbortException("No temporary directory next to the workspace " + workspace);
         }
-        FilePath root = getContext().get(Node.class).getRootPath();
-        if (root == null) {
-            throw new AbortException("The agent is not connected");
+        FilePath file = workspace.child(step.getContext()).child(step.getDockerfile());
+        if (!file.exists()) {
+            throw new AbortException("No Dockerfile at " + file);
         }
-        FilePath cache = root.child("caches/docker-build");
+        String text = file.readToString();
+        FullDockerfile full = FullDockerfile.parse(text, step.getBuildArgs());
+        BuiltImage image = full == null ? null : buildWithDocker(full, file);
+        if (image == null) {
+            image = buildWithoutDocker(text, workspace, temp);
+        }
         TaskListener listener = getContext().get(TaskListener.class);
-        BuildRequest request = createRequest(workspace);
-        BuiltImage image = workspace.child(step.getContext()).act(new ImageBuild(request, temp, cache, listener));
         listener.getLogger()
                 .println("[Docker] Pushed " + image.getName() + " (" + image.getTotalSize() + ", "
                         + image.getUploadedLayers() + " of " + image.getLayers() + " layers were new)");
@@ -119,39 +125,109 @@ public class DockerBuildExecution extends StepExecution {
         return image;
     }
 
-    private BuildRequest createRequest(FilePath workspace) throws Exception {
-        FilePath file = workspace.child(step.getContext()).child(step.getDockerfile());
-        if (!file.exists()) {
-            throw new AbortException("No Dockerfile at " + file);
+    private BuiltImage buildWithoutDocker(String dockerfile, FilePath workspace, FilePath temp) throws Exception {
+        FilePath root = getContext().get(Node.class).getRootPath();
+        if (root == null) {
+            throw new AbortException("The agent is not connected");
         }
-        Dockerfile dockerfile = Dockerfile.parse(file.readToString(), step.getBuildArgs());
-        RegistrySettings settings = RegistrySettings.of(step.getRegistry(), step.getCredentialsId());
-        List<String> tags = step.getTags().isEmpty()
-                ? List.of(String.valueOf(getContext().get(Run.class).getNumber()))
-                : step.getTags();
-        ImageName target = ImageName.parse(settings.registry() + "/" + step.getImage());
-        for (String tag : tags) {
-            ImageName.requireTag(tag); // fail before anything is uploaded
-        }
-        RegistryCredentials credentials = new RegistryCredentials(getContext());
-        RegistryLogin login =
-                credentials.find(target.registry(), settings.credentialsId()).orElse(null);
+        FilePath cache = root.child("caches/docker-build");
+        TaskListener listener = getContext().get(TaskListener.class);
+        BuildRequest request = createRequest(Dockerfile.parse(dockerfile, step.getBuildArgs()));
+        return workspace.child(step.getContext()).act(new ImageBuild(request, temp, cache, listener));
+    }
+
+    private BuildRequest createRequest(Dockerfile dockerfile) throws Exception {
+        Target target = target();
         ImageName base = ImageName.parse(dockerfile.from());
         return new BuildRequest(
                 dockerfile,
                 step.getBuildArgs(),
                 base,
-                base.registry().equals(target.registry()) && step.getBaseCredentialsId() == null
-                        ? login
-                        : credentials
-                                .find(
-                                        base.registry(),
-                                        RegistrySettings.of(base.registry(), step.getBaseCredentialsId())
-                                                .credentialsId())
-                                .orElse(null),
-                target,
-                login,
-                List.copyOf(tags),
+                loginForBase(base, target),
+                target.image(),
+                target.login(),
+                target.tags(),
                 Instant.ofEpochMilli(created));
+    }
+
+    /** @return {@code null} if the node has no Docker */
+    private BuiltImage buildWithDocker(FullDockerfile dockerfile, FilePath file) throws Exception {
+        FilePath workspace = getContext().get(FilePath.class);
+        long start = System.nanoTime();
+        try (DockerCli docker = new DockerCli(getContext())) {
+            if (!docker.isAvailable()) {
+                return null;
+            }
+            getContext()
+                    .get(TaskListener.class)
+                    .getLogger()
+                    .println("[Docker] Building with the Docker of the node, because " + dockerfile.reason());
+            Target target = target();
+            Computer computer = getContext().get(Node.class).toComputer();
+            docker.configure(computer == null ? null : computer.getEnvironment().get("HOME"));
+            Map<String, RegistryLogin> logins = new HashMap<>();
+            for (String name : dockerfile.images()) {
+                ImageName image = ImageName.parse(name);
+                logins.put(image.registry(), loginForBase(image, target));
+            }
+            logins.put(target.image().registry(), target.login());
+            for (Map.Entry<String, RegistryLogin> login : logins.entrySet()) {
+                if (login.getValue() != null) {
+                    docker.login(login.getKey(), login.getValue());
+                }
+            }
+
+            String repository = target.image().registry() + "/" + target.image().repository();
+            List<String> names =
+                    target.tags().stream().map(tag -> repository + ":" + tag).toList();
+            docker.build(workspace.child(step.getContext()), file, step.getBuildArgs(), names);
+            String digest = null;
+            int newLayers = 0;
+            for (String name : names) {
+                DockerCli.Pushed pushed = docker.push(name);
+                digest = pushed.digest();
+                newLayers += pushed.newLayers();
+            }
+            ImageName base =
+                    dockerfile.base().equals(FullDockerfile.SCRATCH) ? null : ImageName.parse(dockerfile.base());
+            BuiltImage image = workspace.act(new PushedImage(
+                    new ImageName(target.image().registry(), target.image().repository(), digest),
+                    target.login(),
+                    base,
+                    base == null ? null : logins.get(base.registry()),
+                    target.tags(),
+                    newLayers,
+                    created));
+            image.setMillis((System.nanoTime() - start) / 1_000_000);
+            return image;
+        }
+    }
+
+    private record Target(ImageName image, RegistryLogin login, List<String> tags) {}
+
+    private Target target() throws Exception {
+        RegistrySettings settings = RegistrySettings.of(step.getRegistry(), step.getCredentialsId());
+        List<String> tags = step.getTags().isEmpty()
+                ? List.of(String.valueOf(getContext().get(Run.class).getNumber()))
+                : step.getTags();
+        ImageName image = ImageName.parse(settings.registry() + "/" + step.getImage());
+        for (String tag : tags) {
+            ImageName.requireTag(tag); // fail before anything is uploaded
+        }
+        RegistryLogin login = new RegistryCredentials(getContext())
+                .find(image.registry(), settings.credentialsId())
+                .orElse(null);
+        return new Target(image, login, List.copyOf(tags));
+    }
+
+    private RegistryLogin loginForBase(ImageName base, Target target) throws Exception {
+        if (base.registry().equals(target.image().registry()) && step.getBaseCredentialsId() == null) {
+            return target.login();
+        }
+        String credentialsId = RegistrySettings.of(base.registry(), step.getBaseCredentialsId())
+                .credentialsId();
+        return new RegistryCredentials(getContext())
+                .find(base.registry(), credentialsId)
+                .orElse(null);
     }
 }

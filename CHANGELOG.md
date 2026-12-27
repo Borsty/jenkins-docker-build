@@ -1,5 +1,10 @@
 # Changelog
 
+## v0.3
+
+- **New:** Dockerfiles with `RUN`, several stages and so on are built with the Docker of the node, if it has one
+- Simple Dockerfiles still need no Docker
+
 ## v0.2
 
 - **Breaking:** `snykRegistryLogin` is now `registryLogin` and works with any tool

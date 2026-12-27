@@ -32,13 +32,22 @@ public class BuiltImage implements Serializable {
     private long millis;
 
     BuiltImage(BuildRequest request, String digest, String baseDigest) {
-        ImageName target = request.target();
+        this(
+                request.target(),
+                request.tags(),
+                request.created(),
+                digest,
+                request.base().toString(),
+                baseDigest);
+    }
+
+    BuiltImage(ImageName target, List<String> tags, Instant built, String digest, String base, String baseDigest) {
         repository = target.registry() + "/" + target.repository();
         this.digest = digest;
-        tags = new ArrayList<>(request.tags());
-        base = request.base().toString();
+        this.tags = new ArrayList<>(tags);
+        this.base = base;
         this.baseDigest = baseDigest;
-        built = request.created().toEpochMilli();
+        this.built = built.toEpochMilli();
         consoleUrl = EcrHost.parse(target.registry())
                 .map(host -> host.consoleUrl(target.repository()))
                 .orElse(null);

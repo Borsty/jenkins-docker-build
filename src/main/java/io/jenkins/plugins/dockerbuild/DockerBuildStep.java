@@ -3,6 +3,7 @@ package io.jenkins.plugins.dockerbuild;
 import hudson.EnvVars;
 import hudson.Extension;
 import hudson.FilePath;
+import hudson.Launcher;
 import hudson.Util;
 import hudson.model.Item;
 import hudson.model.Node;
@@ -140,7 +141,7 @@ public class DockerBuildStep extends Step implements Serializable {
 
         @Override
         public String getDisplayName() {
-            return "Docker: build and push an image without Docker";
+            return "Docker: build and push an image";
         }
 
         /** Shown next to the step name, for example in the Pipeline Graph View. */
@@ -152,7 +153,14 @@ public class DockerBuildStep extends Step implements Serializable {
 
         @Override
         public Set<? extends Class<?>> getRequiredContext() {
-            return Set.of(Run.class, TaskListener.class, FilePath.class, EnvVars.class, Node.class, FlowNode.class);
+            return Set.of(
+                    Run.class,
+                    TaskListener.class,
+                    FilePath.class,
+                    EnvVars.class,
+                    Node.class,
+                    FlowNode.class,
+                    Launcher.class);
         }
 
         @RequirePOST

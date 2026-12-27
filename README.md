@@ -1,7 +1,7 @@
 # Docker Build Plugin for Jenkins
 
-Builds images and pushes them to a registry, without a Docker daemon. For the Dockerfiles of most Java services, which
-only copy a jar into a base image:
+Builds images and pushes them to a registry. For the Dockerfiles of most Java services, which only copy a jar into a
+base image, it needs no Docker daemon:
 
 ```dockerfile
 FROM 123456789012.dkr.ecr.eu-central-1.amazonaws.com/platform/java:2026-52
@@ -15,7 +15,8 @@ def image = dockerBuild 'shop/checkout'
 - **No Docker needed:** neither a daemon, nor its socket, nor root. Works when Jenkins itself runs in a container.
 - **Fast:** usually only the layer with your files is uploaded. Layers of the base image are only transferred if the
   repository does not have them yet.
-- **Your Dockerfile stays as it is.** Instructions that would need Docker, such as `RUN`, fail with a clear message.
+- **Your Dockerfile stays as it is.** If it has instructions that need Docker, such as `RUN` or several stages, the step
+  uses the Docker of the node. Without one, it fails with a clear message.
 - **Login to Amazon ECR** included, other registries work with user and password
 - **Exactly this image:** the step returns the digest, so that a deployment cannot get another image with the same tag
 - **Survives a restart** of Jenkins: the step builds the same image again and uploads only what is missing
@@ -161,8 +162,18 @@ If a scan fails, the pipeline stops before the deployment. The image is in the r
 with variables, wildcards and `.dockerignore`. The rest of the configuration, such as a `HEALTHCHECK`, comes from the
 base image.
 
-Not supported, because they need Docker: `RUN`, `ADD`, `HEALTHCHECK`, `ONBUILD`, `SHELL`, several stages, and `COPY` with
-`--from` or with names instead of numbers in `--chown`.
+These need Docker: `RUN`, `ADD`, `HEALTHCHECK`, `ONBUILD`, `SHELL`, several stages, `FROM scratch`, and `COPY` with `--from`
+or with names instead of numbers in `--chown`.
+
+### With the Docker of the node
+
+If the Dockerfile has one of them, the step runs `docker build` (with Buildx) and `docker push` on the node. The log says
+why. Parameters, login, return value and the page of the build are the same, with these differences:
+
+- The image is for the platform of the node.
+- Built again, for example after a restart of Jenkins, it can get another digest.
+- The node does not stay logged in, the login is in a temporary configuration.
+- `buildArgs` are visible in the history of the image, as always with Docker. Do not use them for passwords.
 
 ## Good to know
 
