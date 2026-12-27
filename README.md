@@ -77,7 +77,7 @@ Tags with a dot or dash need quotes: `image.names['1.8.0']`. A tag that the step
 For deployments, use `ref` or the name with the build number. With `latest`, the job is the same as last time, so
 Nomad sees no change and keeps the old containers.
 
-`snykRegistryLogin` returns the value of its block.
+`registryLogin` returns the value of its block.
 
 ## Registries
 
@@ -101,7 +101,7 @@ Steps push to the first registry, or to the one they name:
 
 ```groovy
 dockerBuild image: 'shop/checkout', registry: 'production'
-snykRegistryLogin(registry: 'production') { … }
+registryLogin(registry: 'production') { … }
 ```
 
 If the base image is in another registry of the list, its login is used for that. A step can also use a registry that is
@@ -117,21 +117,43 @@ The key needs these permissions: `ecr:GetAuthorizationToken` on `*`; `ecr:BatchC
 `ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer` on all repositories; `ecr:InitiateLayerUpload`,
 `ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` and `ecr:PutImage` on those of the services.
 
-## Scan with Snyk
+## Other tools: scan, sign, copy
 
-Together with the [Snyk Security](https://plugins.jenkins.io/snyk-security-scanner/) plugin. `snykRegistryLogin` gives
-Snyk the login for the registry, so the scan needs no Docker either:
+Scanners and similar tools have to pull the image, too. Inside of `registryLogin`, they find the login in the
+environment and need no Docker either:
+
+| Variable | |
+|---|---|
+| `REGISTRY_HOST` | Host of the registry |
+| `REGISTRY_USERNAME`, `REGISTRY_PASSWORD` | The login. For Amazon ECR, it is valid for 12 hours. The password is hidden in the log. |
+| `SNYK_REGISTRY_USERNAME`, `SNYK_REGISTRY_PASSWORD` | The same for the Snyk CLI, which only looks there |
+
+`registryLogin` takes `registry` and `credentialsId`, like `dockerBuild`. Some examples:
 
 ```groovy
 def image = dockerBuild 'shop/checkout'
-snykRegistryLogin {
-  snykSecurity snykInstallation: 'snyk', snykTokenId: 'snyk', severity: 'high',
-               additionalArguments: "--docker ${image.name} --exclude-app-vulns"
+
+// Trivy
+registryLogin {
+  withEnv(["IMAGE=${image.ref}"]) {
+    sh 'TRIVY_USERNAME="$REGISTRY_USERNAME" TRIVY_PASSWORD="$REGISTRY_PASSWORD" trivy image --exit-code 1 "$IMAGE"'
+  }
+}
+
+// Snyk, with the plugin https://plugins.jenkins.io/snyk-security-scanner/
+registryLogin {
+  snykSecurity snykInstallation: 'snyk', snykTokenId: 'snyk', additionalArguments: "--docker ${image.name}"
+}
+
+// Any tool with a login command of its own
+registryLogin {
+  sh 'echo "$REGISTRY_PASSWORD" | crane auth login "$REGISTRY_HOST" --username "$REGISTRY_USERNAME" --password-stdin'
 }
 ```
 
-If Snyk finds something, `snykSecurity` fails and nothing is deployed. The image is in the registry by then.
-Without `--exclude-app-vulns`, Snyk also looks into the jar.
+Write the variables in single quotes, so that the shell fills them in and not Groovy.
+
+If a scan fails, the pipeline stops before the deployment. The image is in the registry by then.
 
 ## Supported instructions
 
@@ -158,7 +180,7 @@ Not supported, because they need Docker: `RUN`, `ADD`, `HEALTHCHECK`, `ONBUILD`,
 `mvn verify` builds and tests the plugin, `mvn hpi:run` starts a Jenkins with it. Needs JDK 21 and Maven 3.9.6 or newer.
 
 The registry client is that of [Jib](https://github.com/GoogleContainerTools/jib). This plugin is not made or endorsed by
-Docker, Google, Amazon or Snyk.
+Docker, Google or Amazon.
 
 ## License
 

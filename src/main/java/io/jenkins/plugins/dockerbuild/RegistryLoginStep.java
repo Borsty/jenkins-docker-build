@@ -14,6 +14,7 @@ import java.io.IOException;
 import java.io.OutputStream;
 import java.io.Serializable;
 import java.nio.charset.StandardCharsets;
+import java.util.Map;
 import java.util.Set;
 import org.jenkinsci.plugins.workflow.steps.BodyExecutionCallback;
 import org.jenkinsci.plugins.workflow.steps.BodyInvoker;
@@ -29,15 +30,19 @@ import org.kohsuke.stapler.DataBoundSetter;
 import org.kohsuke.stapler.QueryParameter;
 import org.kohsuke.stapler.interceptor.RequirePOST;
 
-/** {@code snykRegistryLogin}: lets the Snyk CLI pull images from the registry, also without Docker. */
-public class SnykRegistryLoginStep extends Step implements Serializable {
+/** {@code registryLogin}: gives other tools the login for a registry in environment variables. */
+public class RegistryLoginStep extends Step implements Serializable {
     private static final long serialVersionUID = 1L;
+    private static final String HOST = "REGISTRY_HOST";
+    private static final String PASSWORD = "REGISTRY_PASSWORD";
+    /** The Snyk plugin has no step parameter for the login, so its CLI has to find it in the environment. */
+    private static final String SNYK_PASSWORD = "SNYK_REGISTRY_PASSWORD";
 
     private String registry;
     private String credentialsId;
 
     @DataBoundConstructor
-    public SnykRegistryLoginStep() {
+    public RegistryLoginStep() {
         // everything is optional
     }
 
@@ -67,9 +72,9 @@ public class SnykRegistryLoginStep extends Step implements Serializable {
     private static class Execution extends GeneralNonBlockingStepExecution {
         private static final long serialVersionUID = 1L;
 
-        private final SnykRegistryLoginStep step;
+        private final RegistryLoginStep step;
 
-        Execution(SnykRegistryLoginStep step, StepContext context) {
+        Execution(RegistryLoginStep step, StepContext context) {
             super(context);
             this.step = step;
         }
@@ -86,11 +91,16 @@ public class SnykRegistryLoginStep extends Step implements Serializable {
                     .find(settings.registry(), settings.credentialsId())
                     .orElse(null);
             BodyInvoker body = getContext().newBodyInvoker().withCallback(BodyExecutionCallback.wrap(getContext()));
-            if (login != null) {
+            if (login == null) {
+                body.withContext(EnvironmentExpander.merge(
+                        getContext().get(EnvironmentExpander.class),
+                        EnvironmentExpander.constant(Map.of(HOST, settings.registry()))));
+            } else {
                 Secret password = Secret.fromString(login.password());
                 body.withContexts(
                         EnvironmentExpander.merge(
-                                getContext().get(EnvironmentExpander.class), new Login(login.user(), password)),
+                                getContext().get(EnvironmentExpander.class),
+                                new Login(settings.registry(), login.user(), password)),
                         BodyInvoker.mergeConsoleLogFilters(
                                 getContext().get(ConsoleLogFilter.class), new Mask(password)));
             }
@@ -101,25 +111,29 @@ public class SnykRegistryLoginStep extends Step implements Serializable {
     /** Keeps the password encrypted in the saved state of the build. */
     private static class Login extends EnvironmentExpander {
         private static final long serialVersionUID = 1L;
-        private static final String PASSWORD = "SNYK_REGISTRY_PASSWORD";
 
+        private final String host;
         private final String user;
         private final Secret password;
 
-        Login(String user, Secret password) {
+        Login(String host, String user, Secret password) {
+            this.host = host;
             this.user = user;
             this.password = password;
         }
 
         @Override
         public void expand(EnvVars env) {
-            env.put("SNYK_REGISTRY_USERNAME", user);
+            env.put(HOST, host);
+            env.put("REGISTRY_USERNAME", user);
             env.put(PASSWORD, password.getPlainText());
+            env.put("SNYK_REGISTRY_USERNAME", user);
+            env.put(SNYK_PASSWORD, password.getPlainText());
         }
 
         @Override
         public Set<String> getSensitiveVariables() {
-            return Set.of(PASSWORD);
+            return Set.of(PASSWORD, SNYK_PASSWORD);
         }
     }
 
@@ -149,12 +163,12 @@ public class SnykRegistryLoginStep extends Step implements Serializable {
     public static class DescriptorImpl extends StepDescriptor {
         @Override
         public String getFunctionName() {
-            return "snykRegistryLogin";
+            return "registryLogin";
         }
 
         @Override
         public String getDisplayName() {
-            return "Docker: let Snyk pull images from the registry";
+            return "Docker: log other tools in to the registry";
         }
 
         @Override

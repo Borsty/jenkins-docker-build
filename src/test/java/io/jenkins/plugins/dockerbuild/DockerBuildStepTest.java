@@ -251,13 +251,17 @@ class DockerBuildStepTest {
     }
 
     @Test
-    void snykGetsTheLogin() throws Exception {
+    void otherToolsGetTheLogin() throws Exception {
         WorkflowRun b = run(
                 Result.SUCCESS,
                 from(),
-                "snykRegistryLogin { echo \"${env.SNYK_REGISTRY_USERNAME} ${env.SNYK_REGISTRY_PASSWORD.length()}"
-                        + " ${env.SNYK_REGISTRY_PASSWORD}\" }\necho \"after: ${env.SNYK_REGISTRY_PASSWORD}\"");
-        j.assertLogContains("AWS 14 ****", b);
+                "registryLogin { echo \"${env.REGISTRY_USERNAME} ${env.REGISTRY_PASSWORD.length()}"
+                        + " ${env.REGISTRY_PASSWORD} at ${env.REGISTRY_HOST}, Snyk: ${env.SNYK_REGISTRY_USERNAME}"
+                        + " ${env.SNYK_REGISTRY_PASSWORD}\" }\necho \"after: ${env.REGISTRY_PASSWORD}\"\n"
+                        + "registryLogin(registry: 'public.example.com') {"
+                        + " echo \"${env.REGISTRY_HOST}: ${env.REGISTRY_USERNAME}\" }");
+        j.assertLogContains("public.example.com: null", b);
+        j.assertLogContains("AWS 14 **** at " + registry.host() + ", Snyk: AWS ****", b);
         j.assertLogContains("after: null", b);
         j.assertLogNotContains("registry-token", b);
     }
