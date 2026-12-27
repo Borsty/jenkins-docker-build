@@ -1,6 +1,6 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core">
-  <t:summary xmlns:t="/lib/hudson" icon="symbol-layers plugin-docker-build">
+  <t:summary xmlns:t="/lib/hudson" icon="symbol-docker-build-layers plugin-docker-build">
     <a href="docker-images">Docker images</a>
     <j:forEach var="i" items="${it.images}">
       <div><code>${i.shortName}</code>, ${i.totalSize}, based on <code>${i.shortBase}</code><j:if test="${i.baseAge != null}">, ${i.baseAge}</j:if></div>

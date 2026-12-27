@@ -47,7 +47,7 @@ public class DockerBuildAction implements RunAction2 {
 
     @Override
     public String getIconFileName() {
-        return "symbol-layers plugin-docker-build";
+        return "symbol-docker-build-layers plugin-docker-build";
     }
 
     @Override
