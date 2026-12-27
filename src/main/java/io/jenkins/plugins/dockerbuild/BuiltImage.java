@@ -68,7 +68,18 @@ public class BuiltImage implements Serializable {
     }
 
     public String getName() {
-        return repository + ":" + tags.get(0);
+        return nameWith(tags.get(0));
+    }
+
+    private String nameWith(String tag) {
+        return repository + ":" + tag;
+    }
+
+    /** Tag to full name, so that a pipeline can write {@code image.names.latest}. */
+    private Map<String, String> names() {
+        Map<String, String> names = new LinkedHashMap<>();
+        tags.forEach(tag -> names.put(tag, nameWith(tag)));
+        return names;
     }
 
     /** Without the registry. */
@@ -150,8 +161,10 @@ public class BuiltImage implements Serializable {
         Map<String, Object> result = new LinkedHashMap<>();
         result.put("ref", getRef());
         result.put("name", getName());
-        result.put("digest", digest);
+        result.put("names", names());
+        result.put("repository", repository);
         result.put("tags", new ArrayList<>(tags));
+        result.put("digest", digest);
         result.put("base", base);
         result.put("baseDigest", baseDigest);
         return result;

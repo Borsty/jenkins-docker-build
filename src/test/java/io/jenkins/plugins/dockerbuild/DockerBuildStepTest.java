@@ -67,6 +67,24 @@ class DockerBuildStepTest {
     }
 
     @Test
+    void returnsTheNameWithEveryTag() throws Exception {
+        WorkflowRun b = run(
+                Result.SUCCESS,
+                from(),
+                "def i = dockerBuild image: 'team/shop', tags: [env.BUILD_NUMBER, 'latest', '1.0']\n"
+                        + "def names = i.names.collect { tag, name -> \"${tag}=${name}\" }.join(' ')\n"
+                        + "echo \"names: ${names}\"\n"
+                        + "echo \"latest: ${i.names.latest}, number: ${i.names[env.BUILD_NUMBER]}, 1.0: ${i.names['1.0']}\"\n"
+                        + "echo \"repository: ${i.repository}, tags: ${i.tags}, unknown: ${i.names.other}\"");
+        String repository = registry.host() + "/team/shop";
+        j.assertLogContains(
+                "names: 1=" + repository + ":1 latest=" + repository + ":latest 1.0=" + repository + ":1.0", b);
+        j.assertLogContains(
+                "latest: " + repository + ":latest, number: " + repository + ":1, 1.0: " + repository + ":1.0", b);
+        j.assertLogContains("repository: " + repository + ", tags: [1, latest, 1.0], unknown: null", b);
+    }
+
+    @Test
     void addsTheJarToTheBaseImage() throws Exception {
         WorkflowRun b = run(
                 Result.SUCCESS,

@@ -50,7 +50,33 @@ pipeline {
 | `registry`, `credentialsId` | Instead of the global configuration |
 | `baseCredentialsId` | Only if the base image is in another registry that needs its own login |
 
-The step returns a map with `ref` (with digest), `name` (with the first tag), `digest`, `tags`, `base` and `baseDigest`.
+### Return value
+
+```groovy
+def image = dockerBuild image: 'shop/checkout', tags: [env.BUILD_NUMBER, 'latest']
+echo image.names.latest               // 123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/checkout:latest
+echo image.names[env.BUILD_NUMBER]    // 123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/checkout:42
+```
+
+`dockerBuild` returns a map:
+
+| Key | Type | | Example |
+|---|---|---|---|
+| `names` | Map | Full name for every tag of the step | `[42: '…/shop/checkout:42', latest: '…/shop/checkout:latest']` |
+| `name` | String | Full name with the first tag | `…/shop/checkout:42` |
+| `ref` | String | Full name with the digest | `…/shop/checkout@sha256:9f2c…` |
+| `repository` | String | Registry and image, without tag | `…/shop/checkout` |
+| `tags` | List | Only the tags, in the order of the step | `['42', 'latest']` |
+| `digest` | String | Digest of the image | `sha256:9f2c…` |
+| `base` | String | Base image as in `FROM`, with registry | `…/platform/java:2026-52` |
+| `baseDigest` | String | Digest of the base image that was used | `sha256:1b7e…` |
+
+Tags with a dot or dash need quotes: `image.names['1.8.0']`. A tag that the step did not push gives `null`.
+
+For deployments, use `ref` or the name with the build number. With `latest`, the job is the same as last time, so
+Nomad sees no change and keeps the old containers.
+
+`snykRegistryLogin` returns the value of its block.
 
 ## Registry
 
