@@ -54,7 +54,8 @@ class FakeRegistry implements AutoCloseable {
                 {"architecture": "amd64", "os": "linux", "created": "%s",
                  "config": {"Env": ["PATH=/bin"], "WorkingDir": "/app", "Entrypoint": ["java", "-jar", "app.jar"]},
                  "rootfs": {"type": "layers", "diff_ids": ["%s"]}, "history": [{"created_by": "base"}]}""".formatted(
-                        java.time.Instant.now().minus(java.time.Duration.ofDays(6)), LayerFile.digestOf(new byte[0]))
+                        java.time.Instant.now().minus(java.time.Duration.ofHours(6 * 24 + 1)),
+                        LayerFile.digestOf(new byte[0]))
                 .getBytes(StandardCharsets.UTF_8));
         manifests.put(repository + ":" + tag, """
                 {"schemaVersion": 2, "mediaType": "%s",
