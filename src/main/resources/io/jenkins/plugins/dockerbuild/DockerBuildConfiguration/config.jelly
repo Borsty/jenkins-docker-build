@@ -1,11 +1,8 @@
 <?jelly escape-by-default='true'?>
-<j:jelly xmlns:j="jelly:core" xmlns:c="/lib/credentials" xmlns:f="/lib/form" xmlns:l="/lib/layout" xmlns:st="jelly:stapler">
+<j:jelly xmlns:j="jelly:core" xmlns:f="/lib/form">
   <f:section title="Docker images">
-    <f:entry title="Registry" field="registry">
-      <f:textbox placeholder="123456789012.dkr.ecr.eu-central-1.amazonaws.com"/>
-    </f:entry>
-    <f:entry title="Credentials" field="credentialsId">
-      <c:select/>
+    <f:entry title="Registries" field="registries">
+      <f:repeatableProperty field="registries" header="Registry" add="Add registry"/>
     </f:entry>
   </f:section>
 </j:jelly>

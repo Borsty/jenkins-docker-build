@@ -144,7 +144,10 @@ public class DockerBuildExecution extends StepExecution {
                 base.registry().equals(target.registry()) && step.getBaseCredentialsId() == null
                         ? login
                         : credentials
-                                .find(base.registry(), step.getBaseCredentialsId())
+                                .find(
+                                        base.registry(),
+                                        RegistrySettings.of(base.registry(), step.getBaseCredentialsId())
+                                                .credentialsId())
                                 .orElse(null),
                 target,
                 login,

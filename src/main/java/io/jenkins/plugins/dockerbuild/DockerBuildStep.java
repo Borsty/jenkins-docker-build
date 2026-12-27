@@ -100,6 +100,7 @@ public class DockerBuildStep extends Step implements Serializable {
         return registry;
     }
 
+    /** Name or host; default is the first one in the global configuration. */
     @DataBoundSetter
     public void setRegistry(String registry) {
         this.registry = Util.fixEmptyAndTrim(registry);
@@ -119,7 +120,7 @@ public class DockerBuildStep extends Step implements Serializable {
         return baseCredentialsId;
     }
 
-    /** Only if the base image is in another registry that needs its own login. */
+    /** Only if the base image is in a registry that needs a login and is not in the global configuration. */
     @DataBoundSetter
     public void setBaseCredentialsId(String baseCredentialsId) {
         this.baseCredentialsId = Util.fixEmptyAndTrim(baseCredentialsId);

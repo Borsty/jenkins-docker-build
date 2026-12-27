@@ -9,6 +9,7 @@ import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hudson.model.Result;
+import java.util.List;
 import java.util.Map;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.cps.SnippetizerTester;
@@ -39,8 +40,14 @@ class DockerBuildStepTest {
                 .getCredentials()
                 .add(new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "registry", "", login[0], login[1]));
         SystemCredentialsProvider.getInstance().save();
-        DockerBuildConfiguration.get().setRegistry(host);
-        DockerBuildConfiguration.get().setCredentialsId("registry");
+        DockerBuildConfiguration.get().setRegistries(List.of(registry("main", host, "registry")));
+    }
+
+    private static DockerRegistry registry(String name, String host, String credentialsId) {
+        DockerRegistry registry = new DockerRegistry(host);
+        registry.setName(name);
+        registry.setCredentialsId(credentialsId);
+        return registry;
     }
 
     @AfterEach
@@ -64,6 +71,48 @@ class DockerBuildStepTest {
 
     private String from() {
         return "FROM " + registry.host() + "/team/master:3\n";
+    }
+
+    @Test
+    void usesSeveralRegistries() throws Exception {
+        try (FakeRegistry other = new FakeRegistry()) {
+            DockerBuildConfiguration.get()
+                    .setRegistries(List.of(
+                            registry("main", registry.host(), "registry"),
+                            registry("other", other.host(), "registry")));
+            String step = "echo \"pushed ${dockerBuild(image: 'shop', registry: '%s').name}\"";
+            // the base image stays in the first registry, whose login comes from the configuration
+            WorkflowRun b = run(Result.SUCCESS, from(), step.formatted("other"));
+            j.assertLogContains("pushed " + other.host() + "/shop:1", b);
+            assertTrue(other.manifests.containsKey("shop:1"));
+            assertTrue(!registry.manifests.containsKey("shop:1"));
+
+            b = run(Result.SUCCESS, from(), step.formatted(other.host()));
+            j.assertLogContains("pushed " + other.host() + "/shop:2", b);
+            b = run(Result.SUCCESS, from(), "dockerBuild 'shop'");
+            j.assertLogContains("Pushed " + registry.host() + "/shop:3", b);
+            b = run(Result.FAILURE, from(), step.formatted("typo"));
+            j.assertLogContains("ERROR: No registry with the name typo, there is: main, other", b);
+        }
+    }
+
+    @Test
+    void registriesSurviveTheConfigurationPage() throws Exception {
+        DockerBuildConfiguration configuration = DockerBuildConfiguration.get();
+        configuration.setRegistries(
+                List.of(registry("main", "a.example.com", "registry"), registry(null, "docker.io", null)));
+        j.configRoundtrip();
+        List<DockerRegistry> registries = configuration.getRegistries();
+        assertEquals(2, registries.size());
+        assertEquals("main", registries.get(0).getName());
+        assertEquals("a.example.com", registries.get(0).getHost());
+        assertEquals("registry", registries.get(0).getCredentialsId());
+        assertEquals("docker.io", registries.get(1).label());
+        assertTrue(registries.get(1).isAt("registry-1.docker.io"));
+
+        configuration.setRegistries(List.of());
+        j.configRoundtrip();
+        assertEquals(List.of(), configuration.getRegistries());
     }
 
     @Test

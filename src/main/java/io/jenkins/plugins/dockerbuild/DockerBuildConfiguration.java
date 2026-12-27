@@ -2,20 +2,19 @@ package io.jenkins.plugins.dockerbuild;
 
 import hudson.Extension;
 import hudson.ExtensionList;
-import hudson.Util;
-import hudson.util.ListBoxModel;
+import java.util.ArrayList;
+import java.util.List;
 import jenkins.model.GlobalConfiguration;
-import jenkins.model.Jenkins;
+import net.sf.json.JSONObject;
 import org.jenkinsci.Symbol;
 import org.kohsuke.stapler.DataBoundSetter;
-import org.kohsuke.stapler.interceptor.RequirePOST;
+import org.kohsuke.stapler.StaplerRequest2;
 
-/** Defaults for all steps in <i>Manage Jenkins » System</i>. */
+/** The registries in <i>Manage Jenkins » System</i>. */
 @Extension
 @Symbol("dockerBuild")
 public class DockerBuildConfiguration extends GlobalConfiguration {
-    private String registry;
-    private String credentialsId;
+    private List<DockerRegistry> registries = new ArrayList<>();
 
     public DockerBuildConfiguration() {
         load();
@@ -25,30 +24,21 @@ public class DockerBuildConfiguration extends GlobalConfiguration {
         return ExtensionList.lookupSingleton(DockerBuildConfiguration.class);
     }
 
-    public String getRegistry() {
-        return registry;
+    public List<DockerRegistry> getRegistries() {
+        return registries;
     }
 
-    /** Host of the registry, such as {@code 123456789012.dkr.ecr.eu-central-1.amazonaws.com}. */
+    /** The first one is the default. */
     @DataBoundSetter
-    public void setRegistry(String registry) {
-        this.registry = Util.fixEmptyAndTrim(registry);
+    public void setRegistries(List<DockerRegistry> registries) {
+        this.registries = registries == null ? new ArrayList<>() : new ArrayList<>(registries);
         save();
     }
 
-    public String getCredentialsId() {
-        return credentialsId;
-    }
-
-    @DataBoundSetter
-    public void setCredentialsId(String credentialsId) {
-        this.credentialsId = Util.fixEmptyAndTrim(credentialsId);
-        save();
-    }
-
-    @RequirePOST
-    public ListBoxModel doFillCredentialsIdItems() {
-        Jenkins.get().checkPermission(Jenkins.ADMINISTER);
-        return CredentialChoices.list(null, credentialsId);
+    /** The form leaves out an empty list. */
+    @Override
+    public boolean configure(StaplerRequest2 request, JSONObject json) {
+        setRegistries(request.bindJSONToList(DockerRegistry.class, json.opt("registries")));
+        return true;
     }
 }

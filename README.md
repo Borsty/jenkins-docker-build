@@ -47,8 +47,9 @@ pipeline {
 | `context` | Directory that `COPY` starts from. Default: the current directory |
 | `dockerfile` | Path in the context. Default: `Dockerfile` |
 | `buildArgs` | Map of values for `ARG` |
-| `registry`, `credentialsId` | Instead of the global configuration |
-| `baseCredentialsId` | Only if the base image is in another registry that needs its own login |
+| `registry` | Name or host of a registry. Default: the first one in the global configuration |
+| `credentialsId` | Instead of the credentials in the global configuration |
+| `baseCredentialsId` | Only if the base image is in a registry that needs a login and is not in the global configuration |
 
 ### Return value
 
@@ -78,16 +79,33 @@ Nomad sees no change and keeps the old containers.
 
 `snykRegistryLogin` returns the value of its block.
 
-## Registry
+## Registries
 
 In *Manage Jenkins » System » Docker images*, or with Configuration as Code:
 
 ```yaml
 unclassified:
   dockerBuild:
-    registry: "123456789012.dkr.ecr.eu-central-1.amazonaws.com"
-    credentialsId: "ecr-push" # optional
+    registries:
+      - name: "test"
+        host: "123456789012.dkr.ecr.eu-central-1.amazonaws.com"
+        credentialsId: "ecr-push" # optional
+      - name: "production"
+        host: "210987654321.dkr.ecr.eu-central-1.amazonaws.com"
+        credentialsId: "ecr-push-production"
+      - host: "docker.io" # only for base images
+        credentialsId: "docker-hub"
 ```
+
+Steps push to the first registry, or to the one they name:
+
+```groovy
+dockerBuild image: 'shop/checkout', registry: 'production'
+snykRegistryLogin(registry: 'production') { … }
+```
+
+If the base image is in another registry of the list, its login is used for that. A step can also use a registry that is
+not in the list, with its host and `credentialsId`.
 
 For Amazon ECR, the first of these is used:
 

@@ -1,0 +1,13 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:c="/lib/credentials" xmlns:f="/lib/form">
+  <f:entry title="Name" field="name">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Host" field="host">
+    <f:textbox placeholder="123456789012.dkr.ecr.eu-central-1.amazonaws.com"/>
+  </f:entry>
+  <f:entry title="Credentials" field="credentialsId">
+    <c:select/>
+  </f:entry>
+  <f:repeatableDeleteButton/>
+</j:jelly>
