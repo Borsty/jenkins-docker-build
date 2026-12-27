@@ -75,8 +75,8 @@ echo image.names[env.BUILD_NUMBER]    // 123456789012.dkr.ecr.eu-central-1.amazo
 
 Tags with a dot or dash need quotes: `image.names['1.8.0']`. A tag that the step did not push gives `null`.
 
-For deployments, use `ref` or the name with the build number. With `latest`, the job is the same as last time, so
-Nomad sees no change and keeps the old containers.
+For deployments, use `ref` or the name with the build number. With `latest`, the name is the same as last time, so
+some tools, such as Nomad, see no change and keep the old containers.
 
 `registryLogin` returns the value of its block.
 
@@ -174,6 +174,13 @@ why. Parameters, login, return value and the page of the build are the same, wit
 - Built again, for example after a restart of Jenkins, it can get another digest.
 - The node does not stay logged in, the login is in a temporary configuration.
 - `buildArgs` are visible in the history of the image, as always with Docker. Do not use them for passwords.
+
+## Works well with
+
+Optional, this plugin needs none of them:
+
+- [Docker Service](https://github.com/Borsty/jenkins-docker-service) starts the image for tests, and pulls it with the login of `registryLogin`
+- [Nomad Deploy](https://github.com/Borsty/jenkins-nomad-deploy) deploys exactly this image: `vars: [image: image.ref]`
 
 ## Good to know
 
