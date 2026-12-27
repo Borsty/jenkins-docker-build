@@ -8,6 +8,7 @@ import java.util.List;
 import java.util.function.UnaryOperator;
 
 /** One instruction of a Dockerfile, such as {@code COPY target/app.jar /app/}. */
+@SuppressWarnings("lgtm[jenkins/plaintext-storage]") // the "key" is in "keyword"
 record Instruction(int line, String keyword, String arguments) implements Serializable {
     AbortException error(String message) {
         return new AbortException("Dockerfile line " + line + ": " + message);
