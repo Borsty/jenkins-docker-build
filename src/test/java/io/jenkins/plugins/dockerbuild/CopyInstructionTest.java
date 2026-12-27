@@ -8,6 +8,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Map;
+import java.util.Set;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -28,7 +29,7 @@ class CopyInstructionTest {
 
     private String copy(String arguments) throws IOException {
         return new CopyInstruction(new Instruction(2, "COPY", arguments), Map.of("d", "/opt")::get, "/work")
-                .findFiles(context).stream()
+                .findFiles(context, Set.of("/work", "/existing")::contains).stream()
                         .map(entry -> context.relativize(entry.source()) + ">" + entry.target())
                         .collect(Collectors.joining(" "));
     }
@@ -44,6 +45,7 @@ class CopyInstructionTest {
         assertEquals("target/app.jar>/work/app.jar", copy("./target/app.jar ."));
         assertEquals("target/app.jar>/work/x.jar", copy("target/*.jar x.jar"));
         assertEquals("target/app.jar>/work/app.jar", copy("target/app.jar /work"));
+        assertEquals("target/app.jar>/existing/app.jar", copy("target/app.jar /existing"));
         assertEquals("target/app.jar>/opt/app.jar", copy("[\"target/app.jar\", \"$d/\"]"));
         assertEquals("target/app.jar>/t/app.jar target/lib>/t/lib target/lib/a.jar>/t/lib/a.jar", copy("target /t"));
         assertEquals("conf/x.yml>/c/x.yml secret.txt>/c/secret.txt", copy("conf/x.yml secret.txt /c/"));

@@ -10,4 +10,6 @@
 
 .docker-image th {
   width: 10rem;
+  padding-left: 1rem;
+  text-align: left;
 }

@@ -1,0 +1,121 @@
+# Docker Build Plugin for Jenkins
+
+Builds images and pushes them to a registry, without a Docker daemon. For the Dockerfiles of most Java services, which
+only copy a jar into a base image:
+
+```dockerfile
+FROM 123456789012.dkr.ecr.eu-central-1.amazonaws.com/platform/java:2026-52
+COPY /target/app.jar .
+```
+
+```groovy
+def image = dockerBuild 'shop/checkout'
+```
+
+- **No Docker needed:** neither a daemon, nor its socket, nor root. Works when Jenkins itself runs in a container.
+- **Fast:** usually only the layer with your files is uploaded. Layers of the base image are only transferred if the
+  repository does not have them yet.
+- **Your Dockerfile stays as it is.** Instructions that would need Docker, such as `RUN`, fail with a clear message.
+- **Login to Amazon ECR** included, other registries work with user and password
+- **Exactly this image:** the step returns the digest, so that a deployment cannot get another image with the same tag
+- **Survives a restart** of Jenkins: the step builds the same image again and uploads only what is missing
+
+![Page of an image](docs/image.png)
+
+## Usage
+
+```groovy
+pipeline {
+  agent any
+  stages {
+    stage('Image') {
+      steps {
+        script {
+          def image = dockerBuild image: 'shop/checkout', tags: [env.BUILD_NUMBER, 'latest']
+          env.IMAGE = image.ref // 123456789012.dkr.ecr.eu-central-1.amazonaws.com/shop/checkout@sha256:…
+        }
+      }
+    }
+  }
+}
+```
+
+| Parameter | |
+|---|---|
+| `image` | Name of the image without registry and tag. In Amazon ECR, the repository has to exist. |
+| `tags` | List of tags. Default: the number of the build |
+| `context` | Directory that `COPY` starts from. Default: the current directory |
+| `dockerfile` | Path in the context. Default: `Dockerfile` |
+| `buildArgs` | Map of values for `ARG` |
+| `registry`, `credentialsId` | Instead of the global configuration |
+| `baseCredentialsId` | Only if the base image is in another registry that needs its own login |
+
+The step returns a map with `ref` (with digest), `name` (with the first tag), `digest`, `tags`, `base` and `baseDigest`.
+
+## Registry
+
+In *Manage Jenkins » System » Docker images*, or with Configuration as Code:
+
+```yaml
+unclassified:
+  dockerBuild:
+    registry: "123456789012.dkr.ecr.eu-central-1.amazonaws.com"
+    credentialsId: "ecr-push" # optional
+```
+
+For Amazon ECR, the first of these is used:
+
+1. the credentials, of the type *AWS Credentials* (or user and password, if you have a token already)
+2. `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY` and optionally `AWS_SESSION_TOKEN` in the environment of the build
+3. only for builds on the built-in node: what else the AWS SDK finds, such as a web identity or a role
+
+The key needs these permissions: `ecr:GetAuthorizationToken` on `*`; `ecr:BatchCheckLayerAvailability`,
+`ecr:BatchGetImage` and `ecr:GetDownloadUrlForLayer` on all repositories; `ecr:InitiateLayerUpload`,
+`ecr:UploadLayerPart`, `ecr:CompleteLayerUpload` and `ecr:PutImage` on those of the services.
+
+## Scan with Snyk
+
+Together with the [Snyk Security](https://plugins.jenkins.io/snyk-security-scanner/) plugin. `snykRegistryLogin` gives
+Snyk the login for the registry, so the scan needs no Docker either:
+
+```groovy
+def image = dockerBuild 'shop/checkout'
+snykRegistryLogin {
+  snykSecurity snykInstallation: 'snyk', snykTokenId: 'snyk', severity: 'high',
+               additionalArguments: "--docker ${image.name} --exclude-app-vulns"
+}
+```
+
+If Snyk finds something, `snykSecurity` fails and nothing is deployed. The image is in the registry by then.
+Without `--exclude-app-vulns`, Snyk also looks into the jar.
+
+## Supported instructions
+
+`FROM`, `ARG`, `COPY`, `ENV`, `LABEL`, `WORKDIR`, `USER`, `EXPOSE`, `VOLUME`, `STOPSIGNAL`, `ENTRYPOINT` and `CMD`, also
+with variables, wildcards and `.dockerignore`. The rest of the configuration, such as a `HEALTHCHECK`, comes from the
+base image.
+
+Not supported, because they need Docker: `RUN`, `ADD`, `HEALTHCHECK`, `ONBUILD`, `SHELL`, several stages, and `COPY` with
+`--from` or with names instead of numbers in `--chown`.
+
+## Good to know
+
+- If the base image is for several platforms, the one for `linux/amd64` is used.
+- A new directory in `WORKDIR` is created when the container starts and belongs to root. With Docker, it belongs to the
+  `USER`.
+- Directories that exist in the base image keep their owner and permissions. To know them, the step reads the layers of
+  the base image from the top until it finds the directory, and remembers the result in `caches/docker-build` on the agent.
+- HTTP without encryption is only allowed for registries on `localhost`.
+- Tested against the Docker registry with the login of Amazon ECR, compared with the result of `docker build`. Not tested
+  yet: the real Amazon ECR, Windows agents.
+
+## Development
+
+`mvn verify` builds and tests the plugin, `mvn hpi:run` starts a Jenkins with it. Needs JDK 21 and Maven 3.9.6 or newer.
+
+The registry client is that of [Jib](https://github.com/GoogleContainerTools/jib). This plugin is not made or endorsed by
+Docker, Google, Amazon or Snyk.
+
+## License
+
+[MIT](LICENSE)

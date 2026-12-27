@@ -19,6 +19,8 @@ import java.util.zip.GZIPInputStream;
 import java.util.zip.GZIPOutputStream;
 import org.apache.commons.compress.archivers.tar.TarArchiveEntry;
 import org.apache.commons.compress.archivers.tar.TarArchiveInputStream;
+import org.apache.commons.compress.archivers.tar.TarArchiveOutputStream;
+import org.apache.commons.compress.archivers.tar.TarConstants;
 
 /** A registry in memory that needs a login and does not allow to push a tag twice, as Amazon ECR can do. */
 class FakeRegistry implements AutoCloseable {
@@ -44,21 +46,24 @@ class FakeRegistry implements AutoCloseable {
         return "localhost:" + server.getAddress().getPort();
     }
 
-    /** Adds an image with one layer. */
+    /** Adds an image with two layers. */
     void addBase(String repository, String tag) throws IOException {
-        String layer = addBlob(repository, gzip("base layer"));
+        String layer = addBlob(repository, layer("app/", "gone/", "link"));
+        String upper = addBlob(repository, layer(".wh.gone"));
         String config = addBlob(repository, """
                 {"architecture": "amd64", "os": "linux", "created": "%s",
                  "config": {"Env": ["PATH=/bin"], "WorkingDir": "/app", "Entrypoint": ["java", "-jar", "app.jar"]},
                  "rootfs": {"type": "layers", "diff_ids": ["%s"]}, "history": [{"created_by": "base"}]}""".formatted(
                         java.time.Instant.now().minus(java.time.Duration.ofDays(6)), LayerFile.digestOf(new byte[0]))
                 .getBytes(StandardCharsets.UTF_8));
-        manifests.put(
-                repository + ":" + tag, """
+        manifests.put(repository + ":" + tag, """
                 {"schemaVersion": 2, "mediaType": "%s",
                  "config": {"mediaType": "application/vnd.docker.container.image.v1+json", "size": 1, "digest": "%s"},
                  "layers": [{"mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip", "size": 30,
-                             "digest": "%s"}]}""".formatted(MANIFEST, config, layer).getBytes(StandardCharsets.UTF_8));
+                             "digest": "%s"},
+                            {"mediaType": "application/vnd.docker.image.rootfs.diff.tar.gzip", "size": 30,
+                             "digest": "%s"}]}""".formatted(MANIFEST, config, layer, upper)
+                .getBytes(StandardCharsets.UTF_8));
     }
 
     private String addBlob(String repository, byte[] content) {
@@ -67,10 +72,20 @@ class FakeRegistry implements AutoCloseable {
         return digest;
     }
 
-    private static byte[] gzip(String text) throws IOException {
+    /** {@code /app} of user 1500, {@code /gone} that the upper layer deletes and the link {@code /link}. */
+    private static byte[] layer(String... names) throws IOException {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (GZIPOutputStream gzip = new GZIPOutputStream(out)) {
-            gzip.write(text.getBytes(StandardCharsets.UTF_8));
+        try (TarArchiveOutputStream tar = new TarArchiveOutputStream(new GZIPOutputStream(out))) {
+            for (String name : names) {
+                TarArchiveEntry entry = name.equals("link")
+                        ? new TarArchiveEntry(name, TarConstants.LF_SYMLINK)
+                        : new TarArchiveEntry(name);
+                entry.setLinkName(name.equals("link") ? "app" : "");
+                entry.setMode(0750);
+                entry.setIds(1500, 1500);
+                tar.putArchiveEntry(entry);
+                tar.closeArchiveEntry();
+            }
         }
         return out.toByteArray();
     }

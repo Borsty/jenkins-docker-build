@@ -9,7 +9,6 @@ import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import hudson.model.Result;
-import java.util.List;
 import java.util.Map;
 import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
 import org.jenkinsci.plugins.workflow.cps.SnippetizerTester;
@@ -80,11 +79,10 @@ class DockerBuildStepTest {
         j.assertLogContains("COPY /target/app.jar . → /app/app.jar (7 B)", b);
         assertEquals(digest, LayerFile.digestOf(registry.manifests.get("shop:latest")));
 
-        assertEquals(2, manifest.path("layers").size());
+        assertEquals(3, manifest.path("layers").size());
         byte[] layer =
-                registry.blobs.get("shop@" + manifest.at("/layers/1/digest").asText());
-        assertEquals(
-                List.of("app/app.jar"), List.copyOf(FakeRegistry.read(layer).keySet()));
+                registry.blobs.get("shop@" + manifest.at("/layers/2/digest").asText());
+        assertEquals("750 1500 ", FakeRegistry.read(layer).get("app/")); // as in the base image
         assertTrue(FakeRegistry.read(layer).get("app/app.jar").endsWith(" 0 the jar"));
 
         JsonNode config = new ObjectMapper()
@@ -100,7 +98,7 @@ class DockerBuildStepTest {
         assertTrue(registry.uploads.get(0).startsWith("mount "), registry.uploads.toString());
         String page = j.createWebClient().getPage(b, "docker-images").asNormalizedText();
         assertTrue(page.contains("6 days old"), page);
-        assertTrue(page.contains("2, 2 of them new in the registry"), page);
+        assertTrue(page.contains("3, 3 of them new in the registry"), page);
     }
 
     @Test
@@ -113,16 +111,41 @@ class DockerBuildStepTest {
                 "dockerBuild 'shop'");
         assertEquals(2, registry.uploads.size(), registry.uploads.toString()); // one layer and the configuration
         j.assertLogContains("shop:2 (", b);
-        j.assertLogContains("1 of 2 layers were new", b);
+        j.assertLogContains("1 of 3 layers were new", b);
         assertTrue(registry.blobs.values().stream().anyMatch(blob -> isLayer(blob, Map.of("b.jar", "700 7 the jar"))));
     }
 
-    private static boolean isLayer(byte[] blob, Map<String, String> files) {
+    @Test
+    void looksIntoTheBaseImage() throws Exception {
+        run(Result.SUCCESS, from() + "COPY --chown=7 target/app.jar /gone/x", "dockerBuild 'shop'");
+        assertTrue(registry.blobs.values().stream()
+                .anyMatch(blob -> isLayer(blob, Map.of("gone/", "755 7 ", "gone/x", mode() + " 7 the jar"))));
+        WorkflowRun b = run(Result.SUCCESS, from() + "COPY target/app.jar /app", "dockerBuild 'shop'");
+        j.assertLogContains("→ /app/app.jar", b);
+        b = run(Result.FAILURE, from() + "COPY target/app.jar /link/", "dockerBuild 'shop'");
+        j.assertLogContains("ERROR: COPY cannot go through /link, in the base image it is a link to app.", b);
+    }
+
+    /** Depends on the umask. */
+    private String mode() {
+        return registry.blobs.values().stream()
+                .flatMap(blob -> files(blob).entrySet().stream())
+                .filter(file -> file.getKey().equals("gone/x"))
+                .map(file -> file.getValue().split(" ")[0])
+                .findFirst()
+                .orElseThrow();
+    }
+
+    private static Map<String, String> files(byte[] blob) {
         try {
-            return blob[0] == 0x1f && files.equals(FakeRegistry.read(blob));
+            return blob[0] == 0x1f ? FakeRegistry.read(blob) : Map.of();
         } catch (java.io.IOException e) {
-            return false;
+            return Map.of();
         }
+    }
+
+    private static boolean isLayer(byte[] blob, Map<String, String> files) {
+        return files.equals(files(blob));
     }
 
     @Test

@@ -71,6 +71,19 @@ public class BuiltImage implements Serializable {
         return repository + ":" + tags.get(0);
     }
 
+    /** Without the registry. */
+    public String getShortName() {
+        return withoutRegistry(getName());
+    }
+
+    public String getShortBase() {
+        return withoutRegistry(base);
+    }
+
+    private static String withoutRegistry(String name) {
+        return name.substring(name.indexOf('/') + 1);
+    }
+
     public List<String> getTags() {
         return tags;
     }

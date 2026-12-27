@@ -20,11 +20,10 @@ record ImageName(String registry, String repository, String qualifier) implement
         }
     }
 
-    ImageName withQualifier(String other) throws AbortException {
-        if (!ImageReference.isValidTag(other) && !ImageReference.isValidDigest(other)) {
-            throw new AbortException("Not a valid tag: " + other);
+    static void requireTag(String tag) throws AbortException {
+        if (!ImageReference.isValidTag(tag)) {
+            throw new AbortException("Not a valid tag: " + tag);
         }
-        return new ImageName(registry, repository, other);
     }
 
     @Override

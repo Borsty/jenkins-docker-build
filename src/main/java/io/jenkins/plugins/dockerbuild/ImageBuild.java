@@ -25,11 +25,13 @@ class ImageBuild extends MasterToSlaveFileCallable<BuiltImage> {
 
     private final BuildRequest request;
     private final FilePath temp;
+    private final FilePath cache;
     private final TaskListener listener;
 
-    ImageBuild(BuildRequest request, FilePath temp, TaskListener listener) {
+    ImageBuild(BuildRequest request, FilePath temp, FilePath cache, TaskListener listener) {
         this.request = request;
         this.temp = temp;
+        this.cache = cache;
         this.listener = listener;
     }
 
@@ -57,12 +59,13 @@ class ImageBuild extends MasterToSlaveFileCallable<BuiltImage> {
         log("FROM " + request.base() + " (" + pulled.digest() + ")");
         List<JsonNode> baseLayers = new ArrayList<>();
         manifest.layers().forEach(baseLayers::add);
+        BaseFiles baseFiles = new BaseFiles(base, baseLayers, Path.of(cache.getRemote()), directory);
 
         List<LayerFile> added = new ArrayList<>();
         for (Instruction instruction : request.dockerfile().instructions()) {
             if (instruction.keyword().equals("COPY")) {
                 Path file = directory.resolve("layer-" + added.size() + ".tar.gz");
-                LayerFile layer = copy(context, instruction, config, file);
+                LayerFile layer = copy(context, instruction, config, baseFiles, file);
                 added.add(layer);
                 config.addLayer(instruction, layer.uncompressedDigest());
                 manifest.addLayer(layer, Files.size(file));
@@ -89,10 +92,12 @@ class ImageBuild extends MasterToSlaveFileCallable<BuiltImage> {
         return image;
     }
 
-    private LayerFile copy(Path context, Instruction instruction, ImageConfig config, Path file) throws IOException {
+    private LayerFile copy(Path context, Instruction instruction, ImageConfig config, BaseFiles baseFiles, Path file)
+            throws IOException {
         CopyInstruction copy = new CopyInstruction(instruction, config::variable, config.workingDirectory());
-        List<CopyInstruction.Entry> entries = copy.findFiles(context);
-        LayerFile layer = LayerFile.write(file, entries, copy);
+        List<CopyInstruction.Entry> entries =
+                copy.findFiles(context, path -> path.equals(config.workingDirectory()) || baseFiles.isDirectory(path));
+        LayerFile layer = LayerFile.write(file, entries, copy, baseFiles);
         String target = entries.size() == 1 ? entries.get(0).target() : entries.size() + " files";
         log(instruction + " → " + target + " (" + BuiltImage.format(layer.contentSize()) + ")");
         return layer;

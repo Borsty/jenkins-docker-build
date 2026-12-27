@@ -1,9 +1,9 @@
 <?jelly escape-by-default='true'?>
 <j:jelly xmlns:j="jelly:core">
-  <t:summary xmlns:t="/lib/hudson" icon="symbol-layers">
+  <t:summary xmlns:t="/lib/hudson" icon="symbol-layers plugin-docker-build">
     <a href="docker-images">Docker images</a>
     <j:forEach var="i" items="${it.images}">
-      <div><code>${i.name}</code>, ${i.totalSize}, based on <code>${i.base}</code><j:if test="${i.baseAge != null}"> (${i.baseAge})</j:if></div>
+      <div><code>${i.shortName}</code>, ${i.totalSize}, based on <code>${i.shortBase}</code><j:if test="${i.baseAge != null}">, ${i.baseAge}</j:if></div>
     </j:forEach>
   </t:summary>
 </j:jelly>

@@ -26,6 +26,7 @@ class CopyInstruction {
     private Integer mode;
     private int user;
     private int group;
+    private boolean intoDirectory;
 
     CopyInstruction(Instruction instruction, UnaryOperator<String> variables, String workingDirectory)
             throws AbortException {
@@ -61,6 +62,11 @@ class CopyInstruction {
         }
     }
 
+    /** What Docker decides by looking into the image. */
+    interface Directories {
+        boolean contains(String path) throws IOException;
+    }
+
     /** Mode of all files, {@code null} to keep that of each file. */
     Integer getMode() {
         return mode;
@@ -74,14 +80,15 @@ class CopyInstruction {
         return group;
     }
 
-    List<Entry> findFiles(Path context) throws IOException {
+    List<Entry> findFiles(Path context, Directories existing) throws IOException {
+        intoDirectory = isDirectory(existing);
         Path root = context.toRealPath();
         IgnoreFile ignore = IgnoreFile.read(root);
         List<Path> found = new ArrayList<>();
         for (String source : sources) {
             found.addAll(find(root, ignore, source));
         }
-        if (found.size() > 1 && !isDirectory()) {
+        if (found.size() > 1 && !intoDirectory) {
             throw instruction.error("The destination of several files has to end with /");
         }
         List<Entry> entries = new ArrayList<>();
@@ -136,8 +143,7 @@ class CopyInstruction {
     private void addEntries(Path root, IgnoreFile ignore, Path source, List<Entry> entries) throws IOException {
         if (!Files.isDirectory(source)) {
             entries.add(new Entry(
-                    source.toRealPath(),
-                    isDirectory() ? join(source.getFileName().toString()) : join("")));
+                    source.toRealPath(), intoDirectory ? join(source.toFile().getName()) : join("")));
             return;
         }
         try (Stream<Path> files = Files.walk(source)) {
@@ -150,11 +156,11 @@ class CopyInstruction {
         }
     }
 
-    private boolean isDirectory() {
+    private boolean isDirectory(Directories existing) throws IOException {
         return destination.endsWith("/")
                 || destination.equals(".")
                 || destination.endsWith("/.")
-                || ImageConfig.resolve(workingDirectory, destination).equals(workingDirectory);
+                || existing.contains(ImageConfig.resolve(workingDirectory, destination));
     }
 
     private String join(String name) {

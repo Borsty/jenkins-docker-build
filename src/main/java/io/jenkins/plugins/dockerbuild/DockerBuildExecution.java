@@ -3,6 +3,7 @@ package io.jenkins.plugins.dockerbuild;
 import hudson.AbortException;
 import hudson.FilePath;
 import hudson.init.Terminator;
+import hudson.model.Node;
 import hudson.model.Run;
 import hudson.model.TaskListener;
 import hudson.slaves.WorkspaceList;
@@ -103,9 +104,14 @@ public class DockerBuildExecution extends StepExecution {
         if (temp == null) {
             throw new AbortException("No temporary directory next to the workspace " + workspace);
         }
+        FilePath root = getContext().get(Node.class).getRootPath();
+        if (root == null) {
+            throw new AbortException("The agent is not connected");
+        }
+        FilePath cache = root.child("caches/docker-build");
         TaskListener listener = getContext().get(TaskListener.class);
         BuildRequest request = createRequest(workspace);
-        BuiltImage image = workspace.child(step.getContext()).act(new ImageBuild(request, temp, listener));
+        BuiltImage image = workspace.child(step.getContext()).act(new ImageBuild(request, temp, cache, listener));
         listener.getLogger()
                 .println("[Docker] Pushed " + image.getName() + " (" + image.getTotalSize() + ", "
                         + image.getUploadedLayers() + " of " + image.getLayers() + " layers were new)");
@@ -125,7 +131,7 @@ public class DockerBuildExecution extends StepExecution {
                 : step.getTags();
         ImageName target = ImageName.parse(settings.registry() + "/" + step.getImage());
         for (String tag : tags) {
-            target.withQualifier(tag); // fail before anything is uploaded
+            ImageName.requireTag(tag); // fail before anything is uploaded
         }
         RegistryCredentials credentials = new RegistryCredentials(getContext());
         RegistryLogin login =
