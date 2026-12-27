@@ -1,0 +1,13 @@
+.docker-image {
+  margin-bottom: 3rem;
+}
+
+.docker-image h2 {
+  margin: 0 0 0.75rem;
+  font-size: 1.0625rem;
+  font-weight: 600;
+}
+
+.docker-image th {
+  width: 10rem;
+}

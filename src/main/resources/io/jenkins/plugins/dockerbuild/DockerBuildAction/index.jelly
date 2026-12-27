@@ -1,0 +1,34 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:l="/lib/layout" xmlns:st="jelly:stapler">
+  <l:layout title="Docker images – ${it.run.fullDisplayName}">
+    <st:include page="sidepanel.jelly" it="${it.run}" optional="true"/>
+    <l:main-panel>
+      <link rel="stylesheet" href="${resURL}/plugin/docker-build/docker-build.css" type="text/css"/>
+      <l:app-bar title="Docker images"/>
+      <j:forEach var="i" items="${it.images}">
+        <section class="docker-image">
+          <h2><code>${i.name}</code></h2>
+          <table class="jenkins-table">
+            <tbody>
+              <tr><th>Digest</th><td><code>${i.digest}</code></td></tr>
+              <tr><th>Tags</th><td><j:forEach var="t" items="${i.tags}"><code>${t}</code>${' '}</j:forEach></td></tr>
+              <tr>
+                <th>Base image</th>
+                <td>
+                  <code>${i.base}</code><j:if test="${i.baseAge != null}">, ${i.baseAge}</j:if>
+                  <br/><code class="jenkins-description">${i.baseDigest}</code>
+                </td>
+              </tr>
+              <tr><th>Size</th><td>${i.totalSize} compressed, ${i.addedSize} of own files</td></tr>
+              <tr><th>Layers</th><td>${i.layers}, ${i.uploadedLayers} of them new in the registry</td></tr>
+              <tr><th>Duration</th><td>${i.duration}</td></tr>
+            </tbody>
+          </table>
+          <j:if test="${i.consoleUrl != null}">
+            <a class="jenkins-button" href="${i.consoleUrl}" target="_blank" rel="noopener noreferrer">Open in Amazon ECR</a>
+          </j:if>
+        </section>
+      </j:forEach>
+    </l:main-panel>
+  </l:layout>
+</j:jelly>

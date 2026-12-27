@@ -1,0 +1,2 @@
+<?jelly escape-by-default='true'?>
+<div>Builds images from simple Dockerfiles and pushes them, without a Docker daemon.</div>

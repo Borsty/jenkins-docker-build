@@ -1,0 +1,181 @@
+package io.jenkins.plugins.dockerbuild;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.cloudbees.plugins.credentials.CredentialsScope;
+import com.cloudbees.plugins.credentials.SystemCredentialsProvider;
+import com.cloudbees.plugins.credentials.impl.UsernamePasswordCredentialsImpl;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import hudson.model.Result;
+import java.util.List;
+import java.util.Map;
+import org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition;
+import org.jenkinsci.plugins.workflow.cps.SnippetizerTester;
+import org.jenkinsci.plugins.workflow.job.WorkflowJob;
+import org.jenkinsci.plugins.workflow.job.WorkflowRun;
+import org.junit.jupiter.api.AfterEach;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+import org.jvnet.hudson.test.JenkinsRule;
+import org.jvnet.hudson.test.junit.jupiter.WithJenkins;
+
+@WithJenkins
+class DockerBuildStepTest {
+    private JenkinsRule j;
+    private FakeRegistry registry;
+
+    @BeforeEach
+    void setUp(JenkinsRule rule) throws Exception {
+        j = rule;
+        registry = new FakeRegistry();
+        registry.addBase("team/master", "3");
+        configure(registry.host());
+    }
+
+    static void configure(String host) throws Exception {
+        String[] login = FakeRegistry.LOGIN.split(":");
+        SystemCredentialsProvider.getInstance()
+                .getCredentials()
+                .add(new UsernamePasswordCredentialsImpl(CredentialsScope.GLOBAL, "registry", "", login[0], login[1]));
+        SystemCredentialsProvider.getInstance().save();
+        DockerBuildConfiguration.get().setRegistry(host);
+        DockerBuildConfiguration.get().setCredentialsId("registry");
+    }
+
+    @AfterEach
+    void tearDown() {
+        registry.close();
+    }
+
+    static String script(String dockerfile, String step) {
+        return "node {\nwriteFile file: 'target/app.jar', text: 'the jar'\nwriteFile file: 'Dockerfile', text: '''"
+                + dockerfile + "'''\n" + step + "\n}";
+    }
+
+    private WorkflowRun run(Result expected, String dockerfile, String step) throws Exception {
+        WorkflowJob job = j.jenkins.getItemByFullName("p", WorkflowJob.class);
+        if (job == null) {
+            job = j.createProject(WorkflowJob.class, "p");
+        }
+        job.setDefinition(new CpsFlowDefinition(script(dockerfile, step), true));
+        return j.buildAndAssertStatus(expected, job);
+    }
+
+    private String from() {
+        return "FROM " + registry.host() + "/team/master:3\n";
+    }
+
+    @Test
+    void addsTheJarToTheBaseImage() throws Exception {
+        WorkflowRun b = run(
+                Result.SUCCESS,
+                from() + "COPY /target/app.jar .\nENV A=1",
+                "def i = dockerBuild image: 'shop', tags: ['1.0', 'latest']\necho \"ref=${i.ref} name=${i.name}\"");
+        byte[] manifestBytes = registry.manifests.get("shop:1.0");
+        JsonNode manifest = new ObjectMapper().readTree(manifestBytes);
+        String digest = LayerFile.digestOf(manifestBytes);
+        j.assertLogContains("ref=" + registry.host() + "/shop@" + digest + " name=" + registry.host() + "/shop:1.0", b);
+        j.assertLogContains("COPY /target/app.jar . → /app/app.jar (7 B)", b);
+        assertEquals(digest, LayerFile.digestOf(registry.manifests.get("shop:latest")));
+
+        assertEquals(2, manifest.path("layers").size());
+        byte[] layer =
+                registry.blobs.get("shop@" + manifest.at("/layers/1/digest").asText());
+        assertEquals(
+                List.of("app/app.jar"), List.copyOf(FakeRegistry.read(layer).keySet()));
+        assertTrue(FakeRegistry.read(layer).get("app/app.jar").endsWith(" 0 the jar"));
+
+        JsonNode config = new ObjectMapper()
+                .readTree(registry.blobs.get(
+                        "shop@" + manifest.at("/config/digest").asText()));
+        assertEquals("[\"PATH=/bin\",\"A=1\"]", config.at("/config/Env").toString());
+        assertEquals(
+                "[\"java\",\"-jar\",\"app.jar\"]",
+                config.at("/config/Entrypoint").toString());
+        assertEquals(2, config.at("/rootfs/diff_ids").size());
+        assertEquals(3, config.path("history").size());
+
+        assertTrue(registry.uploads.get(0).startsWith("mount "), registry.uploads.toString());
+        String page = j.createWebClient().getPage(b, "docker-images").asNormalizedText();
+        assertTrue(page.contains("6 days old"), page);
+        assertTrue(page.contains("2, 2 of them new in the registry"), page);
+    }
+
+    @Test
+    void uploadsOnlyWhatIsNew() throws Exception {
+        run(Result.SUCCESS, from() + "COPY target/app.jar /a.jar", "dockerBuild 'shop'");
+        registry.uploads.clear();
+        WorkflowRun b = run(
+                Result.SUCCESS,
+                from() + "ENV A=1\nCOPY --chown=7 --chmod=700 target/app.jar /b.jar",
+                "dockerBuild 'shop'");
+        assertEquals(2, registry.uploads.size(), registry.uploads.toString()); // one layer and the configuration
+        j.assertLogContains("shop:2 (", b);
+        j.assertLogContains("1 of 2 layers were new", b);
+        assertTrue(registry.blobs.values().stream().anyMatch(blob -> isLayer(blob, Map.of("b.jar", "700 7 the jar"))));
+    }
+
+    private static boolean isLayer(byte[] blob, Map<String, String> files) {
+        try {
+            return blob[0] == 0x1f && files.equals(FakeRegistry.read(blob));
+        } catch (java.io.IOException e) {
+            return false;
+        }
+    }
+
+    @Test
+    void problemsAreShortMessages() throws Exception {
+        WorkflowRun b = run(Result.FAILURE, from() + "RUN apt-get update", "dockerBuild 'shop'");
+        j.assertLogContains("ERROR: Dockerfile line 2: RUN needs Docker.", b);
+        b = run(Result.FAILURE, "FROM " + registry.host() + "/missing:1", "dockerBuild 'shop'");
+        j.assertLogContains("ERROR: " + registry.host() + "/missing: ", b);
+        j.assertLogNotContains("\tat ", b);
+        b = run(Result.FAILURE, from(), "dockerBuild image: 'shop', tags: ['not valid']");
+        j.assertLogContains("ERROR: Not a valid tag: not valid", b);
+        run(Result.SUCCESS, from(), "dockerBuild image: 'shop', tags: ['1']");
+        b = run(Result.FAILURE, from() + "ENV other=1", "dockerBuild image: 'shop', tags: ['1']");
+        j.assertLogContains("already exists and is immutable", b);
+        assertTrue(!j.getLog(b).contains("registry-token"));
+    }
+
+    @Test
+    void runsOnAnAgent() throws Exception {
+        j.createOnlineSlave(hudson.model.Label.get("other"));
+        WorkflowJob job = j.createProject(WorkflowJob.class);
+        job.setDefinition(new CpsFlowDefinition(
+                script(from() + "COPY target/app.jar /", "dockerBuild 'shop'").replace("node {", "node('other') {"),
+                true));
+        j.assertLogContains("Pushed", j.buildAndAssertSuccess(job));
+    }
+
+    @Test
+    void ecrNeedsAccessToAws() throws Exception {
+        j.createOnlineSlave(hudson.model.Label.get("other"));
+        WorkflowJob job = j.createProject(WorkflowJob.class);
+        String step = "withEnv(['AWS_ACCESS_KEY_ID=']) { dockerBuild image: 'shop',"
+                + " registry: '123456789012.dkr.ecr.eu-central-1.amazonaws.com' }";
+        job.setDefinition(new CpsFlowDefinition(script(from(), step).replace("node {", "node('other') {"), true));
+        j.assertLogContains("ERROR: No access to AWS", j.buildAndAssertStatus(Result.FAILURE, job));
+    }
+
+    @Test
+    void snykGetsTheLogin() throws Exception {
+        WorkflowRun b = run(
+                Result.SUCCESS,
+                from(),
+                "snykRegistryLogin { echo \"${env.SNYK_REGISTRY_USERNAME} ${env.SNYK_REGISTRY_PASSWORD.length()}"
+                        + " ${env.SNYK_REGISTRY_PASSWORD}\" }\necho \"after: ${env.SNYK_REGISTRY_PASSWORD}\"");
+        j.assertLogContains("AWS 14 ****", b);
+        j.assertLogContains("after: null", b);
+        j.assertLogNotContains("registry-token", b);
+    }
+
+    @Test
+    void snippets() throws Exception {
+        DockerBuildStep step = new DockerBuildStep("shop");
+        step.setCredentialsId("registry");
+        new SnippetizerTester(j).assertRoundTrip(step, "dockerBuild credentialsId: 'registry', image: 'shop'");
+    }
+}

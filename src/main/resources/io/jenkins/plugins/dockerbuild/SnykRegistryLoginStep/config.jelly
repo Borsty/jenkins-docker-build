@@ -1,0 +1,9 @@
+<?jelly escape-by-default='true'?>
+<j:jelly xmlns:j="jelly:core" xmlns:c="/lib/credentials" xmlns:f="/lib/form" xmlns:l="/lib/layout" xmlns:st="jelly:stapler">
+  <f:entry title="Registry" field="registry">
+    <f:textbox/>
+  </f:entry>
+  <f:entry title="Credentials" field="credentialsId">
+    <c:select/>
+  </f:entry>
+</j:jelly>
